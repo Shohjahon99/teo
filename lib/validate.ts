@@ -1,0 +1,134 @@
+import type {
+  CollateralItem,
+  InvestmentItem,
+  Language,
+  PlanInput,
+} from "./types";
+
+type Result =
+  | { ok: true; value: PlanInput }
+  | { ok: false; error: string };
+
+function str(source: Record<string, unknown>, key: string, max = 4000): string {
+  const value = source[key];
+  return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+
+function num(source: Record<string, unknown>, key: string): number {
+  const value = source[key];
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string") {
+    const parsed = Number(value.replace(/\s/g, "").replace(",", "."));
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return 0;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}
+
+export function parsePlanInput(body: unknown): Result {
+  if (typeof body !== "object" || body === null) {
+    return { ok: false, error: "Ma'lumotlar yuborilmadi" };
+  }
+  const src = body as Record<string, unknown>;
+
+  const language: Language = str(src, "language") === "ru" ? "ru" : "uz";
+
+  const rawItems = Array.isArray(src.investmentItems) ? src.investmentItems : [];
+  const investmentItems: InvestmentItem[] = rawItems
+    .slice(0, 30)
+    .map((item) => {
+      const obj = (item ?? {}) as Record<string, unknown>;
+      return {
+        name: str(obj, "name", 200),
+        amount: Math.max(num(obj, "amount"), 0),
+      };
+    })
+    .filter((item) => item.name !== "" && item.amount > 0);
+
+  const rawCollateral = Array.isArray(src.collateralItems)
+    ? src.collateralItems
+    : [];
+  const collateralItems: CollateralItem[] = rawCollateral
+    .slice(0, 20)
+    .map((item) => {
+      const obj = (item ?? {}) as Record<string, unknown>;
+      return {
+        type: str(obj, "type", 100),
+        description: str(obj, "description", 500),
+        value: Math.max(num(obj, "value"), 0),
+      };
+    })
+    .filter((item) => item.type !== "" || item.value > 0);
+
+  const input: PlanInput = {
+    language,
+    companyName: str(src, "companyName", 300),
+    legalForm: str(src, "legalForm", 100),
+    industry: str(src, "industry", 200),
+    region: str(src, "region", 200),
+    foundedYear: str(src, "foundedYear", 20),
+    employeesNow: str(src, "employeesNow", 20),
+
+    projectName: str(src, "projectName", 300),
+    projectGoal: str(src, "projectGoal", 1000),
+    projectDescription: str(src, "projectDescription", 4000),
+    implementationMonths: clamp(num(src, "implementationMonths") || 12, 1, 120),
+
+    productName: str(src, "productName", 300),
+    productDescription: str(src, "productDescription", 4000),
+    unitName: str(src, "unitName", 50) || "dona",
+    unitPrice: Math.max(num(src, "unitPrice"), 0),
+    annualVolume: Math.max(num(src, "annualVolume"), 0),
+
+    targetCustomers: str(src, "targetCustomers", 2000),
+    competitors: str(src, "competitors", 2000),
+    advantages: str(src, "advantages", 2000),
+
+    investmentItems,
+    ownFunds: Math.max(num(src, "ownFunds"), 0),
+    loanAmount: Math.max(num(src, "loanAmount"), 0),
+    interestRate: clamp(num(src, "interestRate"), 0, 200),
+    loanTermMonths: clamp(num(src, "loanTermMonths") || 36, 1, 360),
+    gracePeriodMonths: clamp(num(src, "gracePeriodMonths"), 0, 120),
+    collateralItems,
+
+    variableCostPerUnit: Math.max(num(src, "variableCostPerUnit"), 0),
+    annualFixedCosts: Math.max(num(src, "annualFixedCosts"), 0),
+    newEmployees: clamp(num(src, "newEmployees"), 0, 10000),
+    averageSalary: Math.max(num(src, "averageSalary"), 0),
+    revenueGrowthRate: clamp(num(src, "revenueGrowthRate"), -50, 200),
+    taxRate: clamp(num(src, "taxRate"), 0, 100),
+    discountRate: clamp(num(src, "discountRate") || 20, 0.1, 200),
+    projectionYears: clamp(num(src, "projectionYears") || 5, 1, 10),
+  };
+
+  if (!input.companyName) {
+    return { ok: false, error: "Tashkilot nomini kiriting" };
+  }
+  if (!input.projectName) {
+    return { ok: false, error: "Loyiha nomini kiriting" };
+  }
+  if (investmentItems.length === 0) {
+    return {
+      ok: false,
+      error: "Kamida bitta investitsiya moddasini summasi bilan kiriting",
+    };
+  }
+  if (input.unitPrice <= 0 || input.annualVolume <= 0) {
+    return {
+      ok: false,
+      error: "Mahsulot narxi va yillik hajmi noldan katta bo'lishi kerak",
+    };
+  }
+  if (input.gracePeriodMonths >= input.loanTermMonths) {
+    return {
+      ok: false,
+      error: "Imtiyozli davr kredit muddatidan qisqa bo'lishi kerak",
+    };
+  }
+
+  return { ok: true, value: input };
+}
