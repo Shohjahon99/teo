@@ -1,4 +1,6 @@
-import type { RuleLevel, RuleResult } from "@/lib/types";
+import { describeFix } from "@/lib/advisor";
+import { formatNumber } from "@/lib/labels";
+import type { DscrFix, RuleLevel, RuleResult } from "@/lib/types";
 
 const STYLES: Record<
   RuleLevel,
@@ -27,9 +29,13 @@ const STYLES: Record<
 export function ReadinessPanel({
   results,
   compact = false,
+  fixes,
+  onApply,
 }: {
   results: RuleResult[];
   compact?: boolean;
+  fixes?: DscrFix[];
+  onApply?: (fix: DscrFix) => void;
 }) {
   if (results.length === 0) return null;
 
@@ -77,6 +83,41 @@ export function ReadinessPanel({
           );
         })}
       </ul>
+
+      {fixes && fixes.length > 0 ? (
+        <div
+          className={`mt-4 rounded-lg border border-line bg-white/70 ${compact ? "p-2.5" : "p-3"}`}
+        >
+          <h4 className={compact ? "text-xs font-semibold" : "text-sm font-semibold"}>
+            DSCR ni 1,2 ga yetkazish yo&apos;llari
+          </h4>
+          <p className="mt-0.5 text-xs text-muted">
+            Har biri alohida yetarli — qolgan ma&apos;lumotlar o&apos;zgarmaydi.
+          </p>
+          <ul className={`mt-2 space-y-1.5 ${compact ? "text-xs" : "text-sm"}`}>
+            {fixes.map((fix) => (
+              <li key={fix.kind} className="flex items-start justify-between gap-2">
+                <span>
+                  {describeFix(fix)}{" "}
+                  <span className="text-muted tabular-nums">
+                    → DSCR {formatNumber(fix.minDscr)}
+                    {fix.cashOk ? "" : ", lekin 1-yilda pul yetishmaydi"}
+                  </span>
+                </span>
+                {onApply ? (
+                  <button
+                    type="button"
+                    className="shrink-0 rounded-md border border-line bg-white px-2 py-0.5 text-xs font-medium hover:bg-slate-50"
+                    onClick={() => onApply(fix)}
+                  >
+                    Qo&apos;llash
+                  </button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       {!compact ? (
         <p className="mt-3 text-xs text-muted">

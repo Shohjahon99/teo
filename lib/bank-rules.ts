@@ -10,6 +10,7 @@ export const THRESHOLDS = {
   minDscr: 1.2,
   warnDscr: 1.3,
   minCollateralCoverage: 125, // kredit summasiga nisbatan garov bahosi, %
+  turnoverTaxRevenueLimit: 1_000_000_000, // aylanma soliq uchun yillik tushum chegarasi, so'm
 };
 
 function pct(part: number, whole: number): number {
@@ -181,6 +182,72 @@ export function checkBankReadiness(
             }
       );
     }
+  }
+
+  // 8. Aylanma soliq chegarasi — yillik tushum chegaradan oshsa, umumbelgilangan
+  // rejimga (QQS) o'tish majburiy bo'ladi.
+  if (fin.taxRegime === "turnover") {
+    const maxRevenue = Math.max(0, ...fin.years.map((y) => y.revenue));
+    if (maxRevenue > THRESHOLDS.turnoverTaxRevenueLimit) {
+      results.push({
+        id: "tax-regime",
+        level: "warn",
+        title: "Aylanma soliq chegarasidan oshadi",
+        detail: `Prognoz tushum ${fmt(maxRevenue / 1e9, 2)} mlrd so'mgacha yetadi. Yillik tushum ${fmt(THRESHOLDS.turnoverTaxRevenueLimit / 1e9, 0)} mlrd so'mdan oshsa, QQS to'lovchiga aylanasiz — umumbelgilangan rejimni tanlang.`,
+      });
+    }
+  }
+
+  // 9. 1-yil oylik pul qoldig'i
+  const months = fin.monthlyCashFlow ?? [];
+  const lowest = months.reduce<(typeof months)[number] | null>(
+    (min, m) => (min === null || m.closingCash < min.closingCash ? m : min),
+    null
+  );
+  if (lowest) {
+    results.push(
+      lowest.closingCash >= 0
+        ? {
+            id: "monthly-cash",
+            level: "ok",
+            title: "1-yilda pul yetarli",
+            detail: `Oylik pul qoldig'i manfiyga tushmaydi (eng past: ${lowest.month}-oy, ${fmt(lowest.closingCash / 1e6, 1)} mln so'm).`,
+          }
+        : {
+            id: "monthly-cash",
+            level: "warn",
+            title: "1-yilda pul yetishmaydi",
+            detail: `${lowest.month}-oyda qoldiq ${fmt(lowest.closingCash / 1e6, 1)} mln so'mga tushadi. Aylanma mablag'ni oshiring yoki imtiyozli davrni uzaytiring.`,
+          }
+    );
+  }
+
+  // 10. Rekvizitlar — arizachi turiga qarab (YTT'da rahbar o'zi, jismoniy shaxsda STIR yo'q).
+  const applicant = input.applicantType ?? "company";
+  const missing = [
+    applicant !== "individual" && !input.stir?.trim() && "STIR",
+    applicant === "company" && !input.director?.trim() && "rahbar",
+    !input.bankDetails?.trim() &&
+      (applicant === "individual" ? "bank hisob raqami" : "bank rekvizitlari"),
+  ].filter(Boolean);
+
+  // 11. Jismoniy shaxs — ko'p banklar biznes krediti uchun ro'yxatdan o'tishni so'raydi.
+  if (applicant === "individual") {
+    results.push({
+      id: "applicant-individual",
+      level: "warn",
+      title: "Jismoniy shaxs sifatida ariza",
+      detail:
+        "Ko'p banklar biznes krediti uchun YTT yoki tashkilot sifatida ro'yxatdan o'tishni talab qiladi. Oilaviy tadbirkorlik va mikrokredit dasturlari bundan mustasno — tanlagan bankdan aniqlang.",
+    });
+  }
+  if (missing.length > 0) {
+    results.push({
+      id: "requisites",
+      level: "warn",
+      title: "Rekvizitlar to'liq emas",
+      detail: `Bank arizasi uchun kerak: ${missing.join(", ")}.`,
+    });
   }
 
   return results;

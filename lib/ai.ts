@@ -10,6 +10,7 @@ import {
   buildUserPrompt,
 } from "./prompt";
 import type { SectionKey } from "./prompt";
+import { addAnthropicUsage, addCompatUsage, type UsageTotals } from "./usage";
 import type {
   Financials,
   GeneratedSections,
@@ -41,10 +42,25 @@ function parseRetrySeconds(detail: string): number | null {
   return Number.isFinite(seconds) ? seconds : null;
 }
 
-export type Provider = "groq" | "anthropic";
+export type Provider = "groq" | "deepseek" | "anthropic";
+
+/** OpenAI formatidagi (chat/completions) provayder sozlamalari: Groq va DeepSeek. */
+interface CompatProvider {
+  label: string;
+  url: string;
+  apiKey: string;
+  model: string;
+  /** Groq `max_completion_tokens`, DeepSeek `max_tokens` maydonini kutadi. */
+  maxTokensField: "max_completion_tokens" | "max_tokens";
+}
 
 const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
 const DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5";
+const DEFAULT_DEEPSEEK_MODEL = "deepseek-chat";
+/** DeepSeek bitta javobda shundan ko'p token yozmaydi — hujjat partiyalarga bo'linadi. */
+const DEFAULT_DEEPSEEK_MAX_OUTPUT = 8000;
+/** DeepSeek'dan bitta so'rovda nechta bo'lim so'raladi. */
+const DEFAULT_DEEPSEEK_SECTIONS_PER_BATCH = 3;
 
 /** Token hisobidagi noaniqlikni qoplash uchun zaxira. */
 const TOKEN_SAFETY_MARGIN = 400;
@@ -72,8 +88,11 @@ function estimateTokens(text: string): number {
  */
 export function resolveProvider(): Provider {
   const explicit = process.env.AI_PROVIDER?.trim().toLowerCase();
-  if (explicit === "groq" || explicit === "anthropic") return explicit;
+  if (explicit === "groq" || explicit === "deepseek" || explicit === "anthropic") {
+    return explicit;
+  }
   if (process.env.GROQ_API_KEY) return "groq";
+  if (process.env.DEEPSEEK_API_KEY) return "deepseek";
   return "anthropic";
 }
 
@@ -228,18 +247,19 @@ function planBatches(
   return batches;
 }
 
-async function requestGroqBatch(
-  apiKey: string,
-  model: string,
+async function requestCompatBatch(
+  provider: CompatProvider,
   systemPrompt: string,
   userPrompt: string,
   keys: SectionKey[],
-  maxTokens: number
+  maxTokens: number,
+  usage?: UsageTotals
 ): Promise<Record<string, unknown>> {
+  const { label, apiKey, model } = provider;
   const payload = JSON.stringify({
     model,
-    max_completion_tokens: maxTokens,
-    temperature: 0.4,
+    [provider.maxTokensField]: maxTokens,
+    temperature: 0.5,
     messages: [
       { role: "system", content: systemPrompt },
       { role: "user", content: userPrompt },
@@ -258,13 +278,13 @@ async function requestGroqBatch(
   });
 
   console.log(
-    `[groq] -> ${keys.length} bo'lim (${keys.join(", ")}), ` +
+    `[${label}] -> ${keys.length} bo'lim (${keys.join(", ")}), ` +
       `prompt ~${estimateTokens(systemPrompt) + estimateTokens(userPrompt)}, ` +
       `max_completion ${maxTokens}`
   );
 
   const send = () =>
-    fetch("https://api.groq.com/openai/v1/chat/completions", {
+    fetch(provider.url, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -285,7 +305,7 @@ async function requestGroqBatch(
       const detail = await response.text();
       const wait = parseRetrySeconds(detail);
       if (wait === null || wait > MAX_RETRY_WAIT_SECONDS) break;
-      console.log(`[groq] limit — ${wait}s kutilmoqda...`);
+      console.log(`[${label}] limit — ${wait}s kutilmoqda...`);
       await sleep((wait + 1) * 1000);
       response = await send();
     }
@@ -306,7 +326,7 @@ async function requestGroqBatch(
         // bo'limlarning faqat bir qismini yozib, shu sababli rad etilgan bo'ladi.
         const missing = salvaged ? missingKeys(salvaged, keys) : keys;
         if (salvaged && missing.length === 0) {
-          console.log("[groq] tool_use_failed — javob qobiqdan qutqarildi");
+          console.log(`[${label}] tool_use_failed — javob qobiqdan qutqarildi`);
           return salvaged;
         }
         lastError = new Error(
@@ -315,21 +335,23 @@ async function requestGroqBatch(
             : "javob noto'g'ri formatda"
         );
         console.log(
-          `[groq] urinish ${attempt}/${MAX_BATCH_ATTEMPTS}: ${lastError.message}`
+          `[${label}] urinish ${attempt}/${MAX_BATCH_ATTEMPTS}: ${lastError.message}`
         );
         continue;
       }
       throw new Error(
-        `Groq API xatosi (${response.status}): ${detail.slice(0, 300)}`
+        `${label} API xatosi (${response.status}): ${detail.slice(0, 300)}`
       );
     }
 
     const json = await response.json();
     const choice = json?.choices?.[0];
+    // Har bir javob pullik — format xatosi bilan qayta urinilganlari ham.
+    addCompatUsage(usage, json?.usage, typeof json?.model === "string" ? json.model : undefined);
 
     if (json?.usage) {
       console.log(
-        `[groq] bo'limlar: ${keys.length}, prompt: ${json.usage.prompt_tokens}, ` +
+        `[${label}] bo'limlar: ${keys.length}, prompt: ${json.usage.prompt_tokens}, ` +
           `chiqish: ${json.usage.completion_tokens}/${maxTokens}, ` +
           `yakun: ${choice?.finish_reason}`
       );
@@ -342,7 +364,7 @@ async function requestGroqBatch(
 
     const call = choice?.message?.tool_calls?.[0];
     if (!call?.function?.arguments) {
-      lastError = new Error("Groq javobida tool chaqiruvi topilmadi");
+      lastError = new Error(`${label} javobida tool chaqiruvi topilmadi`);
       continue;
     }
 
@@ -354,7 +376,7 @@ async function requestGroqBatch(
           `javobda bo'limlar yetishmaydi: ${missing.join(", ")}`
         );
         console.log(
-          `[groq] urinish ${attempt}/${MAX_BATCH_ATTEMPTS}: ${lastError.message}`
+          `[${label}] urinish ${attempt}/${MAX_BATCH_ATTEMPTS}: ${lastError.message}`
         );
         continue;
       }
@@ -364,13 +386,13 @@ async function requestGroqBatch(
       if (tooShort.length > 0 && attempt < MAX_BATCH_ATTEMPTS) {
         lastError = new Error(`bo'limlar juda qisqa: ${tooShort.join(", ")}`);
         console.log(
-          `[groq] urinish ${attempt}/${MAX_BATCH_ATTEMPTS}: ${lastError.message}`
+          `[${label}] urinish ${attempt}/${MAX_BATCH_ATTEMPTS}: ${lastError.message}`
         );
         continue;
       }
       return parsed;
     } catch {
-      lastError = new Error("Groq qaytargan JSON o'qib bo'lmadi");
+      lastError = new Error(`${label} qaytargan JSON o'qib bo'lmadi`);
     }
   }
 
@@ -383,7 +405,8 @@ async function requestGroqBatch(
 async function generateWithGroq(
   input: PlanInput,
   financials: Financials,
-  analysis?: ProjectAnalysis
+  analysis?: ProjectAnalysis,
+  usage?: UsageTotals
 ): Promise<GeneratedSections> {
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) {
@@ -416,13 +439,19 @@ async function generateWithGroq(
       MIN_BATCH_OUTPUT_TOKENS
     );
 
-    const part = await requestGroqBatch(
-      apiKey,
-      model,
+    const part = await requestCompatBatch(
+      {
+        label: "groq",
+        url: "https://api.groq.com/openai/v1/chat/completions",
+        apiKey,
+        model,
+        maxTokensField: "max_completion_tokens",
+      },
       systemPrompt,
       userPrompt,
       keys,
-      maxTokens
+      maxTokens,
+      usage
     );
     Object.assign(merged, part);
 
@@ -431,10 +460,63 @@ async function generateWithGroq(
   return pickSections(merged);
 }
 
+async function generateWithDeepSeek(
+  input: PlanInput,
+  financials: Financials,
+  analysis?: ProjectAnalysis,
+  usage?: UsageTotals
+): Promise<GeneratedSections> {
+  const apiKey = process.env.DEEPSEEK_API_KEY;
+  if (!apiKey) {
+    throw new MissingApiKeyError(
+      "DEEPSEEK_API_KEY sozlanmagan. Loyiha papkasidagi .env.local fayliga kalitni qo'shing va serverni qayta ishga tushiring."
+    );
+  }
+  const provider: CompatProvider = {
+    label: "deepseek",
+    url: "https://api.deepseek.com/chat/completions",
+    apiKey,
+    model: process.env.DEEPSEEK_MODEL?.trim() || DEFAULT_DEEPSEEK_MODEL,
+    maxTokensField: "max_tokens",
+  };
+  const maxOutput =
+    Number(process.env.DEEPSEEK_MAX_OUTPUT) || DEFAULT_DEEPSEEK_MAX_OUTPUT;
+
+  // DeepSeek ko'p bo'limni bitta javobda so'rasak, bir qismini yozib qolganini
+  // tashlab ketadi (amalda 12 tadan 6-8 tasi chiqdi). Shuning uchun bo'limlarni
+  // kichik guruhlarga bo'lamiz — har biri to'liq yoziladi va parallel ketadi.
+  const perBatch = Math.max(
+    Number(process.env.DEEPSEEK_SECTIONS_PER_BATCH) ||
+      DEFAULT_DEEPSEEK_SECTIONS_PER_BATCH,
+    1
+  );
+  const batches: SectionKey[][] = [];
+  for (let i = 0; i < SECTION_KEYS.length; i += perBatch) {
+    batches.push(SECTION_KEYS.slice(i, i + perBatch));
+  }
+  const systemPrompt = buildSystemPrompt(input.language);
+
+  // Partiyalar bir-biriga bog'liq emas — parallel yuboramiz, tezroq tugaydi.
+  const parts = await Promise.all(
+    batches.map((keys) =>
+      requestCompatBatch(
+        provider,
+        systemPrompt,
+        buildUserPrompt(input, financials, analysis, keys),
+        keys,
+        maxOutput,
+        usage
+      )
+    )
+  );
+  return pickSections(Object.assign({}, ...parts));
+}
+
 async function generateWithAnthropic(
   input: PlanInput,
   financials: Financials,
-  analysis?: ProjectAnalysis
+  analysis?: ProjectAnalysis,
+  usage?: UsageTotals
 ): Promise<GeneratedSections> {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) {
@@ -447,7 +529,7 @@ async function generateWithAnthropic(
 
   const response = await client.messages.create({
     model,
-    max_tokens: 16000,
+    max_tokens: 32000,
     system: buildSystemPrompt(input.language),
     tools: [
       {
@@ -462,6 +544,7 @@ async function generateWithAnthropic(
     ],
   });
 
+  addAnthropicUsage(usage, response.usage, response.model);
   const toolUse = response.content.find((block) => block.type === "tool_use");
   if (!toolUse || toolUse.type !== "tool_use") {
     throw new Error("Claude javobida kutilgan struktura topilmadi");
@@ -469,12 +552,31 @@ async function generateWithAnthropic(
   return pickSections(toolUse.input as Record<string, unknown>);
 }
 
+/** Sozlangan model nomi (hisobot uchun; haqiqiy nom API javobidan olinadi). */
+export function configuredModel(provider: Provider = resolveProvider()): string {
+  switch (provider) {
+    case "groq":
+      return process.env.GROQ_MODEL?.trim() || DEFAULT_GROQ_MODEL;
+    case "deepseek":
+      return process.env.DEEPSEEK_MODEL?.trim() || DEFAULT_DEEPSEEK_MODEL;
+    default:
+      return process.env.ANTHROPIC_MODEL?.trim() || DEFAULT_ANTHROPIC_MODEL;
+  }
+}
+
+/** `usage` berilsa, barcha AI so'rovlarining token sarfi unga qo'shib boriladi. */
 export async function generateSections(
   input: PlanInput,
   financials: Financials,
-  analysis?: ProjectAnalysis
+  analysis?: ProjectAnalysis,
+  usage?: UsageTotals
 ): Promise<GeneratedSections> {
-  return resolveProvider() === "groq"
-    ? generateWithGroq(input, financials, analysis)
-    : generateWithAnthropic(input, financials, analysis);
+  switch (resolveProvider()) {
+    case "groq":
+      return generateWithGroq(input, financials, analysis, usage);
+    case "deepseek":
+      return generateWithDeepSeek(input, financials, analysis, usage);
+    default:
+      return generateWithAnthropic(input, financials, analysis, usage);
+  }
 }

@@ -124,6 +124,33 @@ export function NumberField({
   );
 }
 
+export function CheckboxField({
+  label,
+  checked,
+  onChange,
+  hint,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (value: boolean) => void;
+  hint?: React.ReactNode;
+}) {
+  return (
+    <label className="flex items-start gap-2.5 cursor-pointer">
+      <input
+        type="checkbox"
+        className="mt-1 h-4 w-4 accent-[var(--color-brand,#0f766e)]"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span>
+        <span className="field-label !mb-0">{label}</span>
+        {hint ? <span className="field-hint">{hint}</span> : null}
+      </span>
+    </label>
+  );
+}
+
 export function SelectField({
   label,
   value,

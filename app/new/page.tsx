@@ -1,7 +1,7 @@
 import Wizard from "@/components/Wizard";
 
 export const metadata = {
-  title: "Yangi hujjat — TEO Generator",
+  title: "Yangi hujjat — TEO AI",
 };
 
 export default function NewPlanPage() {

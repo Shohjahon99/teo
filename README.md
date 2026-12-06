@@ -1,4 +1,4 @@
-# TEO Generator
+# TEO AI
 
 O'zbekiston banklari talab qiladigan **biznes-reja va texnik-iqtisodiy asoslash (TEO)** hujjatlarini AI yordamida tayyorlaydigan veb-platforma.
 
