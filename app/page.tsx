@@ -1,5 +1,14 @@
 import Link from "next/link";
+import { Suspense } from "react";
+import BonusNote from "@/components/BonusNote";
+import FaqList from "@/components/FaqList";
+import HomeReady from "@/components/HomeReady";
+import JsonLd from "@/components/JsonLd";
 import Reveal from "@/components/Reveal";
+import { CONTACT_PHONE, SITE_URL } from "@/lib/site";
+import { TEMPLATES } from "@/lib/templates";
+
+export const metadata = { alternates: { canonical: "/" } };
 
 const steps = [
   {
@@ -15,7 +24,7 @@ const steps = [
     text: "Bozor tahlili, marketing, operatsion va tashkiliy reja, xavflar tahlili — hisoblangan raqamlarga tayanib yoziladi.",
   },
   {
-    title: "Word yoki PDF yuklab oling",
+    title: "Word, PDF yoki Excel yuklab oling",
     text: "Bankka topshirishga tayyor, jadvallari to'liq rasmiylashtirilgan hujjat.",
   },
 ];
@@ -95,7 +104,7 @@ function DocPreview() {
         <span className="mr-1 text-brand">✓</span> Bank talablariga mos
       </div>
       <div className="hero-badge hero-badge-2 absolute -right-2 sm:-right-4 -bottom-6 rounded-xl border border-line bg-white px-3 py-2 text-xs font-semibold shadow-lg">
-        📄 Word · PDF
+        📄 Word · PDF · Excel
       </div>
     </div>
   );
@@ -104,6 +113,29 @@ function DocPreview() {
 export default function Home() {
   return (
     <div className="relative overflow-hidden">
+      <JsonLd
+        data={{
+          "@graph": [
+            {
+              "@type": "Organization",
+              "@id": `${SITE_URL}/#org`,
+              name: "TEO AI",
+              url: SITE_URL,
+              logo: `${SITE_URL}/icon.svg`,
+              telephone: CONTACT_PHONE.replace(/\s/g, ""),
+              areaServed: "UZ",
+            },
+            {
+              "@type": "WebSite",
+              name: "TEO AI",
+              alternateName: "teoai.uz",
+              url: SITE_URL,
+              inLanguage: "uz",
+              publisher: { "@id": `${SITE_URL}/#org` },
+            },
+          ],
+        }}
+      />
       <div className="hero-blob hero-blob-1" aria-hidden="true" />
       <div className="hero-blob hero-blob-2" aria-hidden="true" />
 
@@ -142,7 +174,9 @@ export default function Home() {
                 </span>
               </Link>
               <span className="text-sm text-muted">
-                Ro&apos;yxatdan o&apos;tish shart emas
+                <Suspense fallback="Hisob-kitob bepul">
+                  <BonusNote />
+                </Suspense>
               </span>
             </div>
           </div>
@@ -150,6 +184,10 @@ export default function Home() {
             <DocPreview />
           </div>
         </section>
+
+        <Suspense fallback={null}>
+          <HomeReady />
+        </Suspense>
 
         <section className="grid gap-5 sm:grid-cols-2 py-10 border-t border-line">
           {steps.map((step, i) => (
@@ -209,6 +247,40 @@ export default function Home() {
               </Reveal>
             ))}
           </div>
+        </section>
+
+        <section className="py-10 border-t border-line">
+          <Reveal>
+            <div className="flex flex-wrap items-baseline justify-between gap-3">
+              <h2 className="text-xl font-bold">Sohangiz bo&apos;yicha biznes-reja namunalari</h2>
+              <Link href="/katalog" className="text-sm font-semibold text-brand hover:underline">
+                Barchasi ({TEMPLATES.length})
+              </Link>
+            </div>
+            <ul className="mt-5 flex flex-wrap gap-2 text-sm">
+              {TEMPLATES.map((item) => (
+                <li key={item.slug}>
+                  <Link
+                    href={`/katalog/${item.slug}`}
+                    className="block rounded-md border border-line bg-white px-3 py-2 hover:border-brand"
+                  >
+                    {item.title}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </Reveal>
+        </section>
+
+        <section className="py-10 border-t border-line">
+          <h2 className="mb-5 text-xl font-bold">Ko&apos;p beriladigan savollar</h2>
+          <FaqList />
+          <p className="mt-5 text-sm text-muted">
+            Birinchi marta yozyapsizmi?{" "}
+            <Link href="/qollanma" className="font-semibold text-brand hover:underline">
+              Biznes-reja qanday tuziladi: bosqichma-bosqich qo&apos;llanma
+            </Link>
+          </p>
         </section>
       </div>
     </div>

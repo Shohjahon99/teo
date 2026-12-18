@@ -2,6 +2,7 @@ import path from "node:path";
 import {
   Document,
   Font,
+  Image,
   Page,
   StyleSheet,
   Text,
@@ -15,6 +16,7 @@ import {
   documentTitle,
   splitParagraphs,
 } from "./document";
+import { loadImages } from "./images";
 import type { StoredPlan } from "./types";
 
 /**
@@ -208,8 +210,15 @@ function Cover({ plan }: { plan: StoredPlan }) {
   );
 }
 
-function PlanPdf({ plan }: { plan: StoredPlan }) {
-  const blocks = buildDocument(plan);
+function PlanPdf({
+  plan,
+  blocks,
+  images,
+}: {
+  plan: StoredPlan;
+  blocks: ReturnType<typeof buildDocument>;
+  images: Map<string, Buffer>;
+}) {
 
   return (
     <Document
@@ -254,6 +263,27 @@ function PlanPdf({ plan }: { plan: StoredPlan }) {
               </View>
             );
           }
+          if (block.kind === "image") {
+            const data = images.get(block.image.id);
+            if (!data) return null;
+            const scale = Math.min(420 / block.image.width, 315 / block.image.height);
+            return (
+              <View key={idx} wrap={false} style={{ alignItems: "center", marginVertical: 10 }}>
+                {/* react-pdf rasmida alt yo'q, izoh pastda yoziladi */}
+                {/* eslint-disable-next-line jsx-a11y/alt-text */}
+                <Image
+                  src={{ data, format: "jpg" }}
+                  style={{
+                    width: block.image.width * scale,
+                    height: block.image.height * scale,
+                  }}
+                />
+                <Text style={{ fontSize: 12, marginTop: 4, textAlign: "center" }}>
+                  {pdfText(block.caption)}
+                </Text>
+              </View>
+            );
+          }
           return (
             <View key={idx}>
               {block.caption ? (
@@ -281,6 +311,12 @@ function PlanPdf({ plan }: { plan: StoredPlan }) {
   );
 }
 
-export async function buildPdfBuffer(plan: StoredPlan): Promise<Buffer> {
-  return renderToBuffer(<PlanPdf plan={plan} />);
+export async function buildPdfBuffer(
+  plan: StoredPlan,
+  approval?: { by: string; at: string }
+): Promise<Buffer> {
+  const images = await loadImages(plan);
+  return renderToBuffer(
+    <PlanPdf plan={plan} blocks={buildDocument(plan, approval)} images={images} />
+  );
 }

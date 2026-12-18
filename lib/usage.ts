@@ -187,12 +187,11 @@ function usageLines(r: GenerationReport): string[] {
 }
 
 function buildCaption(r: GenerationReport, plan: StoredPlan): string {
-  const site = (process.env.SITE_URL || "").replace(/\/+$/, "");
   const head = [
     `📄 Yangi hujjat · ${tashkentTime(new Date(plan.createdAt))}`,
     `Til: ${plan.input.language === "ru" ? "rus" : "o'zbek"}${r.words ? ` · ${fmt(r.words)} so'z` : ""}`,
   ];
-  const tail = [...usageLines(r), ...(site ? [`${site}/plan/${plan.id}`] : [])];
+  const tail = usageLines(r);
   const body = [...applicantLines(plan), "", ...projectLines(plan)];
   // Izoh 1024 belgidan oshmasligi kerak: sig'masa, oxirgi qatorlar qisqartiriladi,
   // vaqt, tokenlar va narx doim qoladi.

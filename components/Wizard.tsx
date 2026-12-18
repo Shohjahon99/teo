@@ -11,7 +11,9 @@ import {
 } from "./Fields";
 import { ReadinessPanel } from "./ReadinessPanel";
 import { applyFix, suggestDscrFixes } from "@/lib/advisor";
+import AuthForm from "@/components/AuthForm";
 import { checkBankReadiness } from "@/lib/bank-rules";
+import { DEFAULT_INPUT } from "@/lib/default-input";
 import { calculateFinancials, VAT_RATE } from "@/lib/finance";
 import { formatMoney, formatNumber } from "@/lib/labels";
 import type { CompanyLookup } from "@/lib/orginfo";
@@ -55,74 +57,22 @@ const APPLICANT_DEFAULTS: Record<ApplicantType, { legalForm: string; taxRegime: 
 
 const COMPANY_FORMS = ["MChJ", "Oilaviy korxona", "Fermer xo'jaligi", "AJ", "Dehqon xo'jaligi"];
 
-const DEFAULT_INPUT: PlanInput = {
-  language: "uz",
-  script: "latin",
-  applicantType: "company",
-  companyName: "",
-  legalForm: "MChJ",
-  industry: "",
-  region: "",
-  foundedYear: "",
-  employeesNow: "",
-  stir: "",
-  registration: "",
-  charterCapital: 0,
-  founders: "",
-  director: "",
-  bankDetails: "",
-  projectName: "",
-  projectGoal: "",
-  projectDescription: "",
-  implementationMonths: 12,
-  productName: "",
-  productDescription: "",
-  unitName: "dona",
-  unitPrice: 0,
-  annualVolume: 0,
-  seasonality: [],
-  targetCustomers: "",
-  competitors: "",
-  advantages: "",
-  investmentItems: [
-    { name: "Uskuna va texnika", amount: 0, category: "equipment" },
-    { name: "Bino va qurilish ishlari", amount: 0, category: "building" },
-    { name: "Aylanma mablag'", amount: 0, category: "working" },
-  ],
-  ownFunds: 0,
-  loanAmount: 0,
-  interestRate: 22,
-  loanTermMonths: 36,
-  gracePeriodMonths: 6,
-  repaymentMethod: "annuity",
-  graceInterest: "pay",
-  collateralItems: [{ type: "Ko'chmas mulk", description: "", value: 0 }],
-  variableCostPerUnit: 0,
-  annualFixedCosts: 0,
-  newEmployees: 0,
-  averageSalary: 0,
-  socialTaxRate: 12,
-  electricityKwh: 0,
-  electricityPrice: 1000,
-  waterM3: 0,
-  waterPrice: 5000,
-  gasM3: 0,
-  gasPrice: 0,
-  applyCostNorms: true,
-  revenueGrowthRate: 10,
-  taxRegime: "general",
-  taxRate: 15,
-  pricesIncludeVat: true,
-  turnoverTaxRate: 4,
-  fixedTaxMonthly: 0,
-  propertyTaxRate: 1.5,
-  discountRate: 20,
-  projectionYears: 5,
-};
-
-export default function Wizard() {
+export default function Wizard({
+  template,
+  templateTitle,
+  replaces,
+}: {
+  /** Katalogdagi namuna: forma shu qiymatlar bilan ochiladi. */
+  template?: Partial<PlanInput>;
+  templateTitle?: string;
+  /** Mutaxassis so'ragan tuzatish: shu hujjat o'rniga bepul yangisi yaratiladi. */
+  replaces?: string;
+}) {
   const [step, setStep] = useState(0);
-  const [input, setInput] = useState<PlanInput>(DEFAULT_INPUT);
+  const [input, setInput] = useState<PlanInput>(() => ({
+    ...DEFAULT_INPUT,
+    ...template,
+  }));
   const applicant: ApplicantType = input.applicantType ?? "company";
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -281,16 +231,25 @@ export default function Wizard() {
     }
   }
 
+  // Hisob faqat oxirgi qadamda so'raladi; kiritilgan ma'lumotlar saqlanib qoladi.
+  const [needAuth, setNeedAuth] = useState(false);
+
   async function submit() {
+    setNeedAuth(false);
     setSubmitting(true);
     setError(null);
     try {
       const response = await fetch("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(planInput),
+        body: JSON.stringify({ ...planInput, replaces }),
       });
       const data = await response.json();
+      if (response.status === 401) {
+        setNeedAuth(true);
+        setSubmitting(false);
+        return;
+      }
       if (!response.ok) {
         setError(data?.error ?? "Noma'lum xatolik yuz berdi");
         setSubmitting(false);
@@ -301,6 +260,29 @@ export default function Wizard() {
       setError("Serverga ulanib bo'lmadi. Internetni tekshirib qayta urinib ko'ring.");
       setSubmitting(false);
     }
+  }
+
+  if (needAuth) {
+    return (
+      <div className="py-10">
+        <h2 className="text-center text-xl font-bold">Hujjatni saqlash uchun hisob oching</h2>
+        <p className="mx-auto mb-8 mt-2 max-w-md text-center text-sm text-muted">
+          Kiritgan ma&apos;lumotlaringiz saqlanib turibdi. Hisob ochilgach, hujjat
+          darhol tayyorlanadi va kabinetingizda qoladi.
+        </p>
+        <AuthForm initialMode="register" onSuccess={() => {
+            router.refresh(); // sarlavhadagi "Kirish" → "Kabinet"
+            void submit();
+          }} />
+        <button
+          type="button"
+          className="mx-auto mt-5 block text-sm font-semibold text-brand hover:underline"
+          onClick={() => setNeedAuth(false)}
+        >
+          ← Formaga qaytish
+        </button>
+      </div>
+    );
   }
 
   if (submitting) {
@@ -321,6 +303,13 @@ export default function Wizard() {
   return (
     <div className="grid gap-8 lg:grid-cols-[1fr_280px]">
       <div>
+        {templateTitle ? (
+          <p className="mb-5 rounded-lg bg-brand-soft px-4 py-3 text-sm">
+            <b>Namuna: {templateTitle}.</b> Raqamlar taxminiy misol. Har birini
+            o&apos;z narxlaringizga almashtiring, aks holda hujjat haqiqatga mos
+            kelmaydi.
+          </p>
+        ) : null}
         <ol className="flex flex-wrap gap-1.5 mb-8">
           {STEPS.map((stepName, i) => {
             const name = i === 0 && applicant !== "company" ? "Shaxs" : stepName;

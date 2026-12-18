@@ -1,13 +1,14 @@
 import { DEPRECIATION_RATES, VAT_RATE, seasonShares } from "./finance";
 import { formatMoney, formatNumber, t } from "./labels";
 import { latinToCyrillic } from "./translit";
-import type { ApplicantType, StoredPlan } from "./types";
+import type { ApplicantType, PlanImage, StoredPlan } from "./types";
 
 export type DocBlock =
   | { kind: "heading"; text: string }
   /** Mundarija: sarlavhalar ro'yxati (sahifa raqamisiz). */
   | { kind: "contents"; items: string[] }
   | { kind: "paragraphs"; text: string }
+  | { kind: "image"; image: PlanImage; caption: string }
   | {
       kind: "table";
       caption?: string;
@@ -26,6 +27,7 @@ function blockToCyrillic(block: DocBlock): DocBlock {
   if (block.kind === "contents") {
     return { ...block, items: block.items.map(c) };
   }
+  if (block.kind === "image") return { ...block, caption: c(block.caption) };
   if (block.kind === "table") {
     return {
       ...block,
@@ -38,8 +40,20 @@ function blockToCyrillic(block: DocBlock): DocBlock {
 }
 
 /** Hujjat bloklari; kirill tanlangan bo'lsa — o'girilgan holda. */
-export function buildDocument(plan: StoredPlan): DocBlock[] {
+export function buildDocument(
+  plan: StoredPlan,
+  approval?: { by: string; at: string }
+): DocBlock[] {
   const blocks = buildDocumentLatin(plan);
+  if (approval) {
+    const date = new Date(approval.at).toLocaleDateString("ru-RU", { timeZone: "Asia/Tashkent" });
+    blocks.push({
+      kind: "paragraphs",
+      text: t(plan.input.language).expertApproved
+        .replace("{name}", approval.by)
+        .replace("{date}", date),
+    });
+  }
   return isCyrillic(plan) ? blocks.map(blockToCyrillic) : blocks;
 }
 
@@ -153,6 +167,12 @@ function buildDocumentLatin(plan: StoredPlan): DocBlock[] {
 
   optionalText(isPerson ? L.companyOverviewPerson : L.companyOverview, sections.companyOverview);
   optionalText(L.projectDescription, sections.projectDescription);
+  (plan.images ?? []).forEach((image, i) => {
+    // AI rasm haqiqiy surat deb tushunilmasligi uchun izohda doim aytiladi.
+    const text = image.caption || (image.source === "ai" ? "" : L.imageUpload);
+    const label = image.source === "ai" ? [text, L.imageAi].filter(Boolean).join(". ") : text;
+    blocks.push({ kind: "image", image, caption: `${L.imageNo.replace("{n}", String(i + 1))} ${label}` });
+  });
   optionalText(L.productDescription, sections.productDescription);
   optionalText(L.marketAnalysis, sections.marketAnalysis);
   optionalText(L.swotAnalysis, sections.swotAnalysis);

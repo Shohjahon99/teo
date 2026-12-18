@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { SECTION_KEYS, type SectionKey } from "@/lib/prompt";
-import { loadPlan, updatePlan } from "@/lib/store";
+import { accessError } from "@/lib/orders";
+import { loadPlan, modifyPlan } from "@/lib/store";
 import type { Script } from "@/lib/types";
 
 const MAX_SECTION_LENGTH = 20_000;
@@ -19,6 +20,10 @@ export async function PATCH(
   const plan = await loadPlan(id);
   if (!plan) {
     return NextResponse.json({ error: "Hujjat topilmadi." }, { status: 404 });
+  }
+  const denied = await accessError(plan);
+  if (denied) {
+    return NextResponse.json({ error: denied.error }, { status: denied.status });
   }
 
   let body: unknown;
@@ -49,7 +54,7 @@ export async function PATCH(
     }
   }
 
-  const sections = { ...plan.sections };
+  const changes: Partial<typeof plan.sections> = {};
   if (incoming) for (const key of SECTION_KEYS as readonly SectionKey[]) {
     const value = (incoming as Record<string, unknown>)[key];
     if (value === undefined) continue;
@@ -63,15 +68,15 @@ export async function PATCH(
         { status: 400 }
       );
     }
-    sections[key] = text;
+    changes[key] = text;
   }
 
   try {
-    const input =
-      script === "latin" || script === "cyrillic"
-        ? { ...plan.input, script: script as Script }
-        : plan.input;
-    const saved = await updatePlan({ ...plan, input, sections });
+    const saved = await modifyPlan(plan.id, (fresh) => ({
+      ...fresh,
+      input: script ? { ...fresh.input, script: script as Script } : fresh.input,
+      sections: { ...fresh.sections, ...changes },
+    }));
     return NextResponse.json({ ok: true, updatedAt: saved.updatedAt });
   } catch (error) {
     console.error("Rejani saqlashda xato:", error);

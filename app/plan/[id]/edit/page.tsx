@@ -1,7 +1,8 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import PlanEditor from "@/components/PlanEditor";
 import { t } from "@/lib/labels";
+import { planAccess, planApproval } from "@/lib/orders";
 import { SECTION_KEYS } from "@/lib/prompt";
 import { loadPlan } from "@/lib/store";
 
@@ -26,6 +27,8 @@ export default async function EditPlanPage({
   const { id } = await params;
   const plan = await loadPlan(id);
   if (!plan) notFound();
+  // Kirmagan, begona yoki to'lanmagan holatni hujjat sahifasining o'zi hal qiladi.
+  if ((await planAccess(plan)) !== "full") redirect(`/plan/${plan.id}`);
 
   const L = t(plan.input.language);
   const fields = SECTION_KEYS.map((key) => ({
@@ -53,6 +56,12 @@ export default async function EditPlanPage({
           hisoblanadi — ularni o&apos;zgartirish uchun yangi hujjat tayyorlang.
         </p>
       </div>
+      {(await planApproval(plan)) ? (
+        <p className="mt-5 rounded-lg bg-surface px-4 py-3 text-sm font-semibold">
+          Hujjat mutaxassis tomonidan tasdiqlangan. O&apos;zgartirsangiz, tasdiq kuchini
+          yo&apos;qotadi va qayta tekshiruv kerak bo&apos;ladi.
+        </p>
+      ) : null}
       <PlanEditor planId={plan.id} fields={fields} />
     </div>
   );

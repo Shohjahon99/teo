@@ -4,6 +4,11 @@ type Dict = Record<string, string>;
 
 const uz: Dict = {
   docTitle: "BIZNES-REJA VA TEXNIK-IQTISODIY ASOSLASH",
+  imageNo: "{n}-rasm.",
+  imageAi: "Illyustratsiya, sun'iy intellekt yordamida yaratilgan",
+  imageUpload: "Loyihaga oid rasm",
+  expertApproved:
+    "Mazkur biznes-reja TEO AI mutaxassisi tomonidan ko'rib chiqilgan va tasdiqlangan: {name}, {date}. Ushbu xulosa bankning kredit ajratish qarorini kafolatlamaydi.",
   coverApprove: "TASDIQLAYMAN",
   coverDirectorOf: "rahbari",
   coverEntrepreneur: "Yakka tartibdagi tadbirkor",
@@ -226,6 +231,11 @@ const uz: Dict = {
 
 const ru: Dict = {
   docTitle: "БИЗНЕС-ПЛАН И ТЕХНИКО-ЭКОНОМИЧЕСКОЕ ОБОСНОВАНИЕ",
+  imageNo: "Рис. {n}.",
+  imageAi: "Иллюстрация, создана с помощью искусственного интеллекта",
+  imageUpload: "Изображение по проекту",
+  expertApproved:
+    "Настоящий бизнес-план рассмотрен и подтверждён специалистом TEO AI: {name}, {date}. Данное заключение не гарантирует принятие банком решения о выдаче кредита.",
   coverApprove: "УТВЕРЖДАЮ",
   coverDirectorOf: "Руководитель",
   coverEntrepreneur: "Индивидуальный предприниматель",

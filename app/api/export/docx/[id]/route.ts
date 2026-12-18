@@ -1,5 +1,6 @@
 import { buildDocxBuffer } from "@/lib/docx-builder";
 import { fileBaseName } from "@/lib/document";
+import { accessError, planApproval } from "@/lib/orders";
 import { loadPlan } from "@/lib/store";
 
 export async function GET(
@@ -11,8 +12,10 @@ export async function GET(
   if (!plan) {
     return new Response("Reja topilmadi", { status: 404 });
   }
+  const denied = await accessError(plan);
+  if (denied) return new Response(denied.error, { status: denied.status });
 
-  const buffer = await buildDocxBuffer(plan);
+  const buffer = await buildDocxBuffer(plan, await planApproval(plan));
   return new Response(new Uint8Array(buffer), {
     headers: {
       "Content-Type":

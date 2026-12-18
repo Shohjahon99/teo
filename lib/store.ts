@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Redis } from "@upstash/redis";
+import { withLock } from "./db";
 import type { StoredPlan } from "./types";
 
 // Saqlash joyi:
@@ -78,6 +79,38 @@ export async function updatePlan(plan: StoredPlan): Promise<StoredPlan> {
     "utf8"
   );
   return stored;
+}
+
+/**
+ * O'qish-o'zgartirish-yozishni navbat bilan bajaradi: matn tahriri va rasm
+ * qo'shish bir vaqtda bo'lsa, biri ikkinchisini o'chirib yubormaydi.
+ */
+export async function modifyPlan(
+  id: string,
+  change: (plan: StoredPlan) => StoredPlan
+): Promise<StoredPlan> {
+  return withLock(`plan:${id}`, async () => {
+    const plan = await loadPlan(id);
+    if (!plan) throw new Error("Hujjat topilmadi");
+    return updatePlan(change(plan));
+  });
+}
+
+/** Hujjatlar, oxirgi o'zgargani birinchi (faqat faylda saqlashda). */
+export async function listPlanIds(): Promise<string[]> {
+  try {
+    const files = (await readdir(DATA_DIR)).filter((file) => file.endsWith(".json"));
+    const times = await Promise.all(
+      files.map(async (file) => ({
+        id: file.slice(0, -5),
+        time: (await stat(path.join(DATA_DIR, file))).mtimeMs,
+      }))
+    );
+    return times.sort((a, b) => b.time - a.time).map((item) => item.id);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
 }
 
 export async function loadPlan(id: string): Promise<StoredPlan | null> {

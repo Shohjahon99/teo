@@ -314,8 +314,24 @@ export interface GeneratedSections {
   socialImpact?: string;
 }
 
+/** Hujjatga qo'yilgan rasm. Fayl: data/images/<hujjat>/<id>.jpg */
+export interface PlanImage {
+  id: string;
+  source: "ai" | "upload";
+  caption?: string;
+  width: number;
+  height: number;
+}
+
 export interface StoredPlan {
   id: string;
+  /** Hujjat egasi. Hisob joriy qilinishidan oldingi hujjatlarda yo'q. */
+  ownerId?: string;
+  /** Yaratilgan paytdagi narx, so'm. 0 yoki yo'q — bepul. */
+  price?: number;
+  images?: PlanImage[];
+  /** Shu hujjat uchun yaratilgan AI rasmlar soni (o'chirilganlari ham). */
+  aiImagesUsed?: number;
   createdAt: string;
   updatedAt?: string;
   input: PlanInput;

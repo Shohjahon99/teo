@@ -1,14 +1,26 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import CopyLinkButton from "@/components/CopyLinkButton";
+import DocPaper from "@/components/DocPaper";
+import DownloadButton from "@/components/DownloadButton";
+import ImagePanel from "@/components/ImagePanel";
+import PlanOffers, { type Offer } from "@/components/PlanOffers";
+import { DecisionForm } from "@/components/ReviewButtons";
+import ReviewStatus from "@/components/ReviewStatus";
 import { ReadinessPanel } from "@/components/ReadinessPanel";
 import ScriptSwitch from "@/components/ScriptSwitch";
-import { buildDocument, coverInfo, splitParagraphs } from "@/lib/document";
+import { buildDocument } from "@/lib/document";
+import { MAX_AI_IMAGES, MAX_IMAGES, aiImagesOn } from "@/lib/images";
+import { currentUser } from "@/lib/auth";
 import { t } from "@/lib/labels";
+import { amountDue, contentHash, planAccess, planApproval, planReview } from "@/lib/orders";
+import { prices } from "@/lib/settings";
+import { REVIEW_DAYS } from "@/lib/site";
 import { loadPlan } from "@/lib/store";
 
 export const metadata = {
   title: "Tayyor hujjat — TEO AI",
+  robots: { index: false, follow: false },
 };
 
 // Hujjat diskdan o'qiladi va har bir id uchun o'ziga xos — prerender qilinmaydi.
@@ -22,11 +34,58 @@ export default async function PlanPage({
   const { id } = await params;
   const plan = await loadPlan(id);
   if (!plan) notFound();
+  const access = await planAccess(plan);
+  if (access === "login") redirect(`/kirish?next=/plan/${plan.id}`);
+  if (access === "denied") notFound();
+  const unpaid = access === "unpaid";
 
-  const blocks = buildDocument(plan);
+  // To'lanmagan hujjatning qolgan qismi brauzerga umuman yuborilmaydi.
+  const allBlocks = buildDocument(plan, await planApproval(plan));
+  const headings = allBlocks.flatMap((b, i) => (b.kind === "heading" ? [i] : []));
+  const blocks = unpaid ? allBlocks.slice(0, headings[2] ?? 4) : allBlocks;
   const L = t(plan.input.language);
   const locale = plan.input.language === "ru" ? "ru-RU" : "uz-UZ";
-  const cover = coverInfo(plan);
+
+  const review = await planReview(plan);
+  const viewer = await currentUser();
+  const isOwner = Boolean(plan.ownerId) && viewer?.id === plan.ownerId;
+  const now = await prices();
+  const [docDue, expertDue] = isOwner
+    ? await Promise.all([amountDue(plan, "doc"), amountDue(plan, "expert")])
+    : [0, 0];
+  const offers: Offer[] = [
+    ...(docDue
+      ? [{
+          product: "doc" as const,
+          title: "To'liq hujjat",
+          text: "Barcha bo'limlar, tahrirlash, Word, PDF va Excel.",
+          price: docDue,
+          old: now.docOld,
+        }]
+      : []),
+    ...(expertDue
+      ? [{
+          product: "expert" as const,
+          title: docDue ? "To'liq hujjat + mutaxassis" : "Mutaxassis tekshiruvi",
+          text: `Mutaxassis ${REVIEW_DAYS} ish kunigacha tekshirib, izoh yozadi va tasdiqlaydi. Bank qarorini kafolatlamaydi.`,
+          price: expertDue,
+          old: now.expertOld,
+        }]
+      : []),
+  ];
+
+  const download = (
+    <DownloadButton
+      key="yuklash"
+      title={plan.input.projectName}
+      files={[
+        { href: `/api/export/docx/${plan.id}`, title: "Word (.docx)", text: "Matnni o'zgartirish uchun" },
+        { href: `/api/export/pdf/${plan.id}`, title: "PDF", text: "Ko'rish va chop etish uchun" },
+        { href: `/api/export/xlsx/${plan.id}`, title: "Excel (.xlsx)", text: "Moliyaviy hisob-kitoblar" },
+      ]}
+      pay={unpaid ? <PlanOffers planId={plan.id} offers={offers} /> : undefined}
+    />
+  );
 
   return (
     <div className="mx-auto max-w-4xl px-5 py-10">
@@ -46,25 +105,23 @@ export default async function PlanPage({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Link className="btn-ghost" href={`/plan/${plan.id}/edit`}>
-            Tahrirlash
-          </Link>
-          <a className="btn-primary" href={`/api/export/docx/${plan.id}`}>
-            Word (.docx)
-          </a>
-          <a className="btn-ghost" href={`/api/export/pdf/${plan.id}`}>
-            PDF
-          </a>
+          {unpaid ? null : (
+            <Link key="tahrir" className="btn-ghost" href={`/plan/${plan.id}/edit`}>
+              Tahrirlash
+            </Link>
+          )}
+          {download}
         </div>
       </div>
 
       <div className="mt-5 flex flex-wrap items-center gap-3 rounded-lg bg-surface px-4 py-3 text-sm">
         <span className="text-muted">
-          Shu havolani saqlab qo&apos;ysangiz, hujjatga keyin ham qaytishingiz
-          mumkin:
+          {plan.ownerId
+            ? "Hujjat kabinetingizda saqlanadi."
+            : "Shu havolani saqlab qo'ysangiz, hujjatga keyin ham qaytishingiz mumkin:"}
         </span>
-        <CopyLinkButton />
-        {plan.input.language === "uz" ? (
+        {plan.ownerId ? null : <CopyLinkButton />}
+        {plan.input.language === "uz" && !unpaid ? (
           <ScriptSwitch
             planId={plan.id}
             script={plan.input.script === "cyrillic" ? "cyrillic" : "latin"}
@@ -81,104 +138,56 @@ export default async function PlanPage({
         </div>
       ) : null}
 
-      <article className="doc-paper mt-10">
-        <section className="doc-cover">
-          {cover.approve ? (
-          <div className="sm:ml-[50%]">
-            <p className="mb-1 font-bold">{cover.approve}</p>
-            {cover.approverLines.map((line) => (
-              <p key={line}>{line}</p>
-            ))}
-            <p className="mt-3">______________ {cover.signName}</p>
-            <p className="mt-3">{cover.dateLine}</p>
-            {cover.stamp ? <p className="mt-1">{cover.stamp}</p> : null}
-          </div>
+      {review && isOwner ? <ReviewStatus planId={plan.id} review={review} /> : null}
+      {review && viewer?.expert && !review.movedTo ? (
+        <section className="mt-6 rounded-lg border border-brand p-5">
+          <h2 className="font-bold">Mutaxassis qarori</h2>
+          {review.note ? (
+            <p className="mt-2 whitespace-pre-line text-sm"><b>Oldingi izoh:</b> {review.note}</p>
           ) : null}
-          <div className="my-auto py-12 text-center">
-            <p className="text-[20pt] font-bold">{cover.title}</p>
-            <p className="mb-6">{cover.subtitle}</p>
-            <p className="text-[16pt] font-bold">{cover.project}</p>
-          </div>
-          <div>
-            {cover.details.map(([label, value]) => (
-              <p key={label}>
-                <b>{label}:</b> {value}
-              </p>
-            ))}
-          </div>
-          <p className="mt-8 text-center">{cover.place}</p>
+          {review.status === "pending" ? (
+            <DecisionForm planId={plan.id} hash={contentHash(plan)} />
+          ) : (
+            <p className="mt-2 text-sm text-muted">
+              {review.status === "approved" ? "Tasdiqlangan." : "Mijozga qaytarilgan, tuzatilishi kutilmoqda."}
+            </p>
+          )}
+          <Link href="/mutaxassis" className="mt-3 inline-block text-sm font-semibold text-brand hover:underline">
+            ← Navbatga qaytish
+          </Link>
         </section>
+      ) : null}
 
-        {blocks.map((block, idx) => {
-          if (block.kind === "heading") {
-            return (
-              <h3
-                key={idx}
-                className="mt-8 mb-3 font-bold scroll-mt-6"
-              >
-                {block.text}
-              </h3>
-            );
-          }
-          if (block.kind === "contents") {
-            return (
-              <ol key={idx} className="mb-6 list-none space-y-1">
-                {block.items.map((item) => (
-                  <li key={item}>{item}</li>
-                ))}
-              </ol>
-            );
-          }
-          if (block.kind === "paragraphs") {
-            return (
-              <div key={idx}>
-                {splitParagraphs(block.text).map((p, i) => (
-                  <p key={i} className="doc-p">
-                    {p}
-                  </p>
-                ))}
-              </div>
-            );
-          }
-          return (
-            <div key={idx} className="my-5">
-              {block.caption ? (
-                <p className="mb-2 font-bold">{block.caption}</p>
-              ) : null}
-              <div className="overflow-x-auto">
-                <table className="doc-table">
-                  <thead>
-                    <tr>
-                      {block.headers.map((h, i) => (
-                        <th key={i}>{h}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {block.rows.map((row, rIdx) => (
-                      <tr
-                        key={rIdx}
-                        className={
-                          block.emphasizeLastRow &&
-                          rIdx === block.rows.length - 1
-                            ? "emph"
-                            : undefined
-                        }
-                      >
-                        {row.map((value, i) => (
-                          <td key={i} className="tabular-nums">
-                            {value}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          );
-        })}
-      </article>
+      {plan.ownerId && !unpaid ? (
+        <ImagePanel
+          planId={plan.id}
+          images={plan.images ?? []}
+          max={MAX_IMAGES}
+          aiOn={aiImagesOn()}
+          aiLeft={Math.max(0, MAX_AI_IMAGES - (plan.aiImagesUsed ?? 0))}
+        />
+      ) : null}
+
+      <DocPaper plan={plan} blocks={blocks} />
+
+      {/* To'lovdan keyin ham shu joyda qoladi: ochiq turgan oyna yopilib ketmasin. */}
+      <section className="mt-8 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-line p-6">
+        <div className="max-w-lg">
+          <h2 className="text-xl font-bold">{unpaid ? "Hujjatning qolgan qismini oching" : "Hujjat tayyor"}</h2>
+          <p className="mt-2 text-sm text-muted">
+            {unpaid
+              ? "To'lovdan keyin barcha bo'limlar, tahrirlash va Word, PDF, Excel fayllar ochiladi."
+              : "Word, PDF yoki Excel ko'rinishida yuklab oling."}
+          </p>
+        </div>
+        {download}
+      </section>
+      {!unpaid && offers.length ? (
+        <section id="tolov" className="mt-8 scroll-mt-6 rounded-lg border border-line p-6">
+          <h2 className="text-xl font-bold">Mutaxassis tekshiruvini buyurtma qiling</h2>
+          <PlanOffers planId={plan.id} offers={offers} />
+        </section>
+      ) : null}
     </div>
   );
 }

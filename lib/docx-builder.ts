@@ -4,6 +4,7 @@ import {
   Document,
   Footer,
   HeadingLevel,
+  ImageRun,
   Packer,
   PageBorderDisplay,
   PageBorderOffsetFrom,
@@ -22,6 +23,7 @@ import {
   documentTitle,
   splitParagraphs,
 } from "./document";
+import { loadImages } from "./images";
 import type { StoredPlan } from "./types";
 
 /**
@@ -121,8 +123,12 @@ function coverParagraphs(plan: StoredPlan): Paragraph[] {
   return out;
 }
 
-export async function buildDocxBuffer(plan: StoredPlan): Promise<Buffer> {
-  const blocks = buildDocument(plan);
+export async function buildDocxBuffer(
+  plan: StoredPlan,
+  approval?: { by: string; at: string }
+): Promise<Buffer> {
+  const blocks = buildDocument(plan, approval);
+  const images = await loadImages(plan);
   const children: (Paragraph | Table)[] = coverParagraphs(plan);
 
   for (const block of blocks) {
@@ -164,6 +170,36 @@ export async function buildDocxBuffer(plan: StoredPlan): Promise<Buffer> {
           })
         );
       }
+      continue;
+    }
+
+    if (block.kind === "image") {
+      const data = images.get(block.image.id);
+      if (!data) continue;
+      // Piksel (96 dpi): matn kengligi ~620, balandligi yarim sahifadan oshmaydi.
+      const scale = Math.min(560 / block.image.width, 420 / block.image.height);
+      children.push(
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          keepNext: true,
+          spacing: { before: 200, after: 60 },
+          children: [
+            new ImageRun({
+              type: "jpg",
+              data,
+              transformation: {
+                width: Math.round(block.image.width * scale),
+                height: Math.round(block.image.height * scale),
+              },
+            }),
+          ],
+        }),
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          spacing: { after: 200 },
+          children: [run(block.caption, { size: 24 })],
+        })
+      );
       continue;
     }
 
